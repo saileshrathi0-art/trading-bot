@@ -10,13 +10,22 @@ app.use(cors());
 let balance = 100000;
 let trades = [];
 let activeTrades = [];
-let botRunning = true;
+let botRunning = false;
 
 const RISK = 0.01;
 const MAX_TRADES = 3;
 
 let lastTradeTime = {};
 const COOLDOWN = 60000;
+
+// ===== FILE INIT =====
+if (!fs.existsSync("trades.json")) {
+    fs.writeFileSync("trades.json", "[]");
+}
+
+if (!fs.existsSync("trades.csv")) {
+    fs.writeFileSync("trades.csv", "time,stock,type,entry,exit,pnl\n");
+}
 
 // ===== MARKET TIME =====
 function isMarketOpen() {
@@ -40,7 +49,7 @@ async function getTopMovers() {
         let stocks = res.data.data;
         stocks.sort((a, b) => Math.abs(b.pChange) - Math.abs(a.pChange));
 
-        return stocks.slice(0, 6).map(s => s.symbol);
+        return stocks.slice(0, 5).map(s => s.symbol);
     } catch {
         return [];
     }
@@ -72,35 +81,24 @@ function EMA(arr, period) {
 
 // ===== LOGGING =====
 function logTrade(trade) {
-    let file = "trades.json";
-    let data = [];
-
-    try {
-        data = JSON.parse(fs.readFileSync(file));
-    } catch {
-        data = [];
-    }
-
+    let data = JSON.parse(fs.readFileSync("trades.json"));
     data.push(trade);
-    fs.writeFileSync(file, JSON.stringify(data, null, 2));
-}
+    fs.writeFileSync("trades.json", JSON.stringify(data, null, 2));
 
-function logCSV(trade) {
     let line = `${trade.time},${trade.stock},${trade.type},${trade.entry},${trade.exit},${trade.pnl}\n`;
     fs.appendFileSync("trades.csv", line);
 }
 
 // ===== ANALYSIS =====
 async function analyze(symbol) {
-
     let prices = [];
 
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 10; i++) {
         let p = await getPrice(symbol);
         if (p) prices.push(p);
     }
 
-    if (prices.length < 8) return null;
+    if (prices.length < 6) return null;
 
     let ema5 = EMA(prices, 5);
     let ema9 = EMA(prices, 9);
@@ -111,31 +109,21 @@ async function analyze(symbol) {
     let high = Math.max(...prices.slice(-5));
     let low = Math.min(...prices.slice(-5));
 
-    let trend = Math.abs(ema9 - ema20);
-    let volatility = high - low;
-
-    if (trend < 0.3) return null;
-    if (volatility < 1) return null;
-
-    if (lastTradeTime[symbol] && Date.now() - lastTradeTime[symbol] < COOLDOWN) {
-        return null;
-    }
-
     if (ema5 > ema9 && ema9 > ema20 && last > high - 0.2) {
-        return { symbol, type: "BUY", price: last, score: trend + volatility };
+        return { symbol, type: "BUY", price: last };
     }
 
     if (ema5 < ema9 && ema9 < ema20 && last < low + 0.2) {
-        return { symbol, type: "SELL", price: last, score: trend + volatility };
+        return { symbol, type: "SELL", price: last };
     }
 
     return null;
 }
 
-// ===== POSITION =====
+// ===== POSITION SIZE =====
 function getQty(price) {
     let riskAmount = balance * RISK;
-    return Math.max(1, Math.floor(riskAmount / 3));
+    return Math.max(1, Math.floor(riskAmount / 5));
 }
 
 // ===== ENTRY =====
@@ -144,39 +132,22 @@ function enterTrade(data) {
     if (activeTrades.length >= MAX_TRADES) return;
     if (activeTrades.some(t => t.stock === data.symbol)) return;
 
-    let entryPrice = data.price + (Math.random() * 0.5 - 0.25); // slippage
-
-    let qty = getQty(entryPrice);
+    let entry = data.price;
+    let qty = getQty(entry);
 
     let trade = {
         stock: data.symbol,
         type: data.type,
-        entry: entryPrice,
+        entry,
         qty,
-        sl: data.type === "BUY" ? entryPrice - 3 : entryPrice + 3,
-        target: data.type === "BUY" ? entryPrice + 9 : entryPrice - 9
+        sl: data.type === "BUY" ? entry - 3 : entry + 3,
+        target: data.type === "BUY" ? entry + 6 : entry - 6
     };
 
     activeTrades.push(trade);
     lastTradeTime[data.symbol] = Date.now();
 
-    console.log("🚀 ENTRY:", trade);
-}
-
-// ===== TRAILING =====
-function trailSL(trade, price) {
-
-    if (trade.type === "BUY") {
-        let move = price - trade.entry;
-        if (move > 3) trade.sl = Math.max(trade.sl, trade.entry);
-        if (move > 6) trade.sl = Math.max(trade.sl, price - 2);
-    }
-
-    if (trade.type === "SELL") {
-        let move = trade.entry - price;
-        if (move > 3) trade.sl = Math.min(trade.sl, trade.entry);
-        if (move > 6) trade.sl = Math.min(trade.sl, price + 2);
-    }
+    console.log("ENTRY:", trade);
 }
 
 // ===== EXIT =====
@@ -187,22 +158,14 @@ async function manageTrades() {
         let price = await getPrice(t.stock);
         if (!price) continue;
 
-        trailSL(t, price);
-
-        let pnl = 0;
-
-        if (t.type === "BUY") {
-            pnl = (price - t.entry) * t.qty;
-        } else {
-            pnl = (t.entry - price) * t.qty;
-        }
+        let pnl = t.type === "BUY"
+            ? (price - t.entry) * t.qty
+            : (t.entry - price) * t.qty;
 
         if (
             (t.type === "BUY" && (price <= t.sl || price >= t.target)) ||
             (t.type === "SELL" && (price >= t.sl || price <= t.target))
         ) {
-
-            pnl -= 20; // brokerage simulation
 
             balance += pnl;
 
@@ -211,14 +174,12 @@ async function manageTrades() {
                 type: t.type,
                 entry: t.entry,
                 exit: price,
-                qty: t.qty,
                 pnl,
                 time: new Date().toLocaleString()
             };
 
             trades.push(record);
             logTrade(record);
-            logCSV(record);
 
             activeTrades = activeTrades.filter(x => x !== t);
 
@@ -227,7 +188,7 @@ async function manageTrades() {
     }
 }
 
-// ===== LOOP =====
+// ===== MAIN LOOP =====
 setInterval(async () => {
 
     if (!botRunning) return;
@@ -239,43 +200,39 @@ setInterval(async () => {
 
     let movers = await getTopMovers();
 
-    let signals = [];
-
     for (let s of movers) {
-        let res = await analyze(s);
-        if (res) signals.push(res);
-    }
-
-    signals.sort((a, b) => b.score - a.score);
-
-    let best = signals.slice(0, 2);
-
-    for (let s of best) {
-        enterTrade(s);
+        let signal = await analyze(s);
+        if (signal) enterTrade(signal);
     }
 
     await manageTrades();
 
     console.log("Balance:", balance);
-    console.log("Active:", activeTrades.length);
-    console.log("-----------");
+    console.log("Active Trades:", activeTrades.length);
+    console.log("----------");
 
-}, 3000);
+}, 5000);
 
 // ===== API =====
 app.get("/status", (req, res) => {
-    res.json({ balance, activeTrades, trades });
+    res.json({
+        balance: balance,
+        running: botRunning,
+        activeTrades: activeTrades,
+        history: trades
+    });
 });
 
 app.get("/start", (req, res) => {
     botRunning = true;
-    res.send("Started");
+    res.send("Bot Started");
 });
 
 app.get("/stop", (req, res) => {
     botRunning = false;
-    res.send("Stopped");
+    res.send("Bot Stopped");
 });
 
 // ===== SERVER =====
-app.listen(3000, () => console.log("Server started"));
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log("Server started"));

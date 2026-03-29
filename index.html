@@ -1,137 +1,170 @@
 <!DOCTYPE html>
 <html>
 <head>
-    <title>Pro Trading Dashboard</title>
+    <title>Trading Bot Dashboard</title>
+
+    <!-- 🔥 CACHE FIX -->
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <meta http-equiv="Pragma" content="no-cache" />
+    <meta http-equiv="Expires" content="0" />
+
     <style>
-        body { margin:0; font-family:Arial; background:#0f172a; color:white; }
-        .header { text-align:center; padding:15px; font-size:26px; background:#020617; }
-        .container { display:grid; grid-template-columns:1fr 2fr; gap:20px; padding:20px; }
-        .card { background:#1e293b; padding:15px; border-radius:10px; }
-        .profit { color:#22c55e; }
-        .loss { color:#ef4444; }
-        table { width:100%; border-collapse:collapse; }
-        th,td { padding:8px; border-bottom:1px solid #334155; text-align:center; }
-        button { padding:10px; margin:5px; border:none; border-radius:5px; cursor:pointer; }
-        .start{background:#22c55e;} .stop{background:#ef4444;}
+        body {
+            font-family: Arial;
+            background: #0b1220;
+            color: white;
+            text-align: center;
+        }
+
+        h1 {
+            margin-top: 20px;
+        }
+
+        .card {
+            background: #1e293b;
+            margin: 20px auto;
+            padding: 20px;
+            border-radius: 10px;
+            width: 80%;
+        }
+
+        button {
+            padding: 10px 20px;
+            margin: 10px;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+        }
+
+        .start { background: green; color: white; }
+        .stop { background: red; color: white; }
+
+        table {
+            width: 100%;
+            margin-top: 10px;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 10px;
+            border-bottom: 1px solid #444;
+        }
     </style>
 </head>
-
 <body>
 
-<div class="header">📈 Pro Trading Dashboard</div>
-
-<div class="container">
-
-<div>
+<h1>📊 Trading Bot Dashboard</h1>
 
 <div class="card">
-Balance: ₹ <span id="balance">Loading...</span><br>
-Status: <span id="status">Checking...</span>
-</div>
+    <h2>Balance: ₹ <span id="balance">0</span></h2>
+    <h3>Status: <span id="status">Loading...</span></h3>
 
-<div class="card">
-<button class="start" onclick="start()">Start</button>
-<button class="stop" onclick="stop()">Stop</button>
+    <button class="start" onclick="startBot()">Start Bot</button>
+    <button class="stop" onclick="stopBot()">Stop Bot</button>
 </div>
 
 <div class="card">
-<h3>Active Trades</h3>
-<table>
-<thead>
-<tr><th>Stock</th><th>Type</th><th>Entry</th><th>Price</th><th>PnL</th></tr>
-</thead>
-<tbody id="active"></tbody>
-</table>
+    <h2>📌 Open Positions</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Stock</th>
+                <th>Type</th>
+                <th>Entry</th>
+                <th>SL</th>
+                <th>Target</th>
+            </tr>
+        </thead>
+        <tbody id="positions"></tbody>
+    </table>
 </div>
-
-</div>
-
-<div>
 
 <div class="card">
-<h3>Trade History</h3>
-<table>
-<thead>
-<tr><th>Stock</th><th>Type</th><th>Entry</th><th>Exit</th><th>PnL</th></tr>
-</thead>
-<tbody id="history"></tbody>
-</table>
-</div>
-
-</div>
-
+    <h2>📜 Trade History</h2>
+    <table>
+        <thead>
+            <tr>
+                <th>Stock</th>
+                <th>Type</th>
+                <th>Entry</th>
+                <th>Exit</th>
+                <th>PnL</th>
+            </tr>
+        </thead>
+        <tbody id="history"></tbody>
+    </table>
 </div>
 
 <script>
+const API = "https://trading-bot-gt2x.onrender.com";
 
-async function getPrice(stock){
-    try{
-        let r=await fetch(`https://priceapi.moneycontrol.com/pricefeed/nse/equitycash/${stock}`);
-        let d=await r.json();
-        return d.data.pricecurrent;
-    }catch(e){
-        console.log("Price error",stock);
-        return 0;
-    }
-}
+// 🔥 FETCH WITH NO CACHE
+async function fetchData() {
+    try {
+        let res = await fetch(API + "/status?t=" + Date.now()); // cache break
+        let data = await res.json();
 
-async function load(){
-    try{
-        let res=await fetch("http://localhost:3000/status");
-        let data=await res.json();
+        console.log("LIVE DATA:", data); // debug
 
-        document.getElementById("balance").innerText=data.balance.toFixed(2);
-        document.getElementById("status").innerText="RUNNING";
+        // ✅ BALANCE
+        document.getElementById("balance").innerText = data.balance ?? 0;
 
-        let activeHTML="";
-        for(let t of data.activeTrades){
+        // ✅ STATUS FIX (STRICT CHECK)
+        document.getElementById("status").innerText =
+            data.running === true ? "🟢 Running" : "🔴 Stopped";
 
-            let price=await getPrice(t.stock);
-
-            let pnl = t.type==="BUY"
-                ? (price - t.entry)*t.qty
-                : (t.entry - price)*t.qty;
-
-            let cls = pnl>=0?"profit":"loss";
-
-            activeHTML+=`
-            <tr>
-            <td>${t.stock}</td>
-            <td>${t.type}</td>
-            <td>${t.entry.toFixed(2)}</td>
-            <td>${price.toFixed(2)}</td>
-            <td class="${cls}">${pnl.toFixed(2)}</td>
-            </tr>`;
-        }
-
-        document.getElementById("active").innerHTML=activeHTML;
-
-        let histHTML="";
-        data.trades.forEach(t=>{
-            let cls=t.pnl>=0?"profit":"loss";
-
-            histHTML+=`
-            <tr>
-            <td>${t.stock}</td>
-            <td>${t.type}</td>
-            <td>${t.entry.toFixed(2)}</td>
-            <td>${t.exit.toFixed(2)}</td>
-            <td class="${cls}">${t.pnl.toFixed(2)}</td>
-            </tr>`;
+        // ✅ OPEN TRADES
+        let posHTML = "";
+        (data.activeTrades || []).forEach(t => {
+            posHTML += `
+                <tr>
+                    <td>${t.stock || "-"}</td>
+                    <td>${t.type}</td>
+                    <td>${t.entry}</td>
+                    <td>${t.sl}</td>
+                    <td>${t.target}</td>
+                </tr>
+            `;
         });
+        document.getElementById("positions").innerHTML = posHTML || "<tr><td colspan='5'>No Active Trades</td></tr>";
 
-        document.getElementById("history").innerHTML=histHTML;
+        // ✅ HISTORY
+        let hisHTML = "";
+        (data.history || []).forEach(t => {
+            hisHTML += `
+                <tr>
+                    <td>${t.stock || "-"}</td>
+                    <td>${t.type}</td>
+                    <td>${t.entry}</td>
+                    <td>${t.exit}</td>
+                    <td>${t.pnl}</td>
+                </tr>
+            `;
+        });
+        document.getElementById("history").innerHTML = hisHTML || "<tr><td colspan='5'>No History</td></tr>";
 
-    }catch(e){
-        console.log("Backend connection failed");
+    } catch (err) {
+        console.error("Fetch Error:", err);
     }
 }
 
-async function start(){await fetch("http://localhost:3000/start");}
-async function stop(){await fetch("http://localhost:3000/stop");}
+// 🔥 START BOT
+async function startBot() {
+    await fetch(API + "/start");
+    setTimeout(fetchData, 1000); // force refresh after click
+}
 
-setInterval(load,2000);
+// 🔥 STOP BOT
+async function stopBot() {
+    await fetch(API + "/stop");
+    setTimeout(fetchData, 1000);
+}
 
+// 🔥 AUTO REFRESH
+setInterval(fetchData, 3000);
+
+// FIRST LOAD
+fetchData();
 </script>
 
 </body>

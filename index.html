@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Pro Trading Dashboard</title>
+    <style>
+        body { margin:0; font-family:Arial; background:#0f172a; color:white; }
+        .header { text-align:center; padding:15px; font-size:26px; background:#020617; }
+        .container { display:grid; grid-template-columns:1fr 2fr; gap:20px; padding:20px; }
+        .card { background:#1e293b; padding:15px; border-radius:10px; }
+        .profit { color:#22c55e; }
+        .loss { color:#ef4444; }
+        table { width:100%; border-collapse:collapse; }
+        th,td { padding:8px; border-bottom:1px solid #334155; text-align:center; }
+        button { padding:10px; margin:5px; border:none; border-radius:5px; cursor:pointer; }
+        .start{background:#22c55e;} .stop{background:#ef4444;}
+    </style>
+</head>
+
+<body>
+
+<div class="header">📈 Pro Trading Dashboard</div>
+
+<div class="container">
+
+<div>
+
+<div class="card">
+Balance: ₹ <span id="balance">Loading...</span><br>
+Status: <span id="status">Checking...</span>
+</div>
+
+<div class="card">
+<button class="start" onclick="start()">Start</button>
+<button class="stop" onclick="stop()">Stop</button>
+</div>
+
+<div class="card">
+<h3>Active Trades</h3>
+<table>
+<thead>
+<tr><th>Stock</th><th>Type</th><th>Entry</th><th>Price</th><th>PnL</th></tr>
+</thead>
+<tbody id="active"></tbody>
+</table>
+</div>
+
+</div>
+
+<div>
+
+<div class="card">
+<h3>Trade History</h3>
+<table>
+<thead>
+<tr><th>Stock</th><th>Type</th><th>Entry</th><th>Exit</th><th>PnL</th></tr>
+</thead>
+<tbody id="history"></tbody>
+</table>
+</div>
+
+</div>
+
+</div>
+
+<script>
+
+async function getPrice(stock){
+    try{
+        let r=await fetch(`https://priceapi.moneycontrol.com/pricefeed/nse/equitycash/${stock}`);
+        let d=await r.json();
+        return d.data.pricecurrent;
+    }catch(e){
+        console.log("Price error",stock);
+        return 0;
+    }
+}
+
+async function load(){
+    try{
+        let res=await fetch("http://localhost:3000/status");
+        let data=await res.json();
+
+        document.getElementById("balance").innerText=data.balance.toFixed(2);
+        document.getElementById("status").innerText="RUNNING";
+
+        let activeHTML="";
+        for(let t of data.activeTrades){
+
+            let price=await getPrice(t.stock);
+
+            let pnl = t.type==="BUY"
+                ? (price - t.entry)*t.qty
+                : (t.entry - price)*t.qty;
+
+            let cls = pnl>=0?"profit":"loss";
+
+            activeHTML+=`
+            <tr>
+            <td>${t.stock}</td>
+            <td>${t.type}</td>
+            <td>${t.entry.toFixed(2)}</td>
+            <td>${price.toFixed(2)}</td>
+            <td class="${cls}">${pnl.toFixed(2)}</td>
+            </tr>`;
+        }
+
+        document.getElementById("active").innerHTML=activeHTML;
+
+        let histHTML="";
+        data.trades.forEach(t=>{
+            let cls=t.pnl>=0?"profit":"loss";
+
+            histHTML+=`
+            <tr>
+            <td>${t.stock}</td>
+            <td>${t.type}</td>
+            <td>${t.entry.toFixed(2)}</td>
+            <td>${t.exit.toFixed(2)}</td>
+            <td class="${cls}">${t.pnl.toFixed(2)}</td>
+            </tr>`;
+        });
+
+        document.getElementById("history").innerHTML=histHTML;
+
+    }catch(e){
+        console.log("Backend connection failed");
+    }
+}
+
+async function start(){await fetch("http://localhost:3000/start");}
+async function stop(){await fetch("http://localhost:3000/stop");}
+
+setInterval(load,2000);
+
+</script>
+
+</body>
+</html>
